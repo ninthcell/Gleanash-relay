@@ -1,0 +1,42 @@
+# Gleanash relay. Deploy: see README.md.
+# Fill in the two REPLACE-ME values below before `wrangler deploy`.
+name = "relay"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+# Optional custom domain (the zone must be on the same Cloudflare account):
+# routes = [{ pattern = "relay.REPLACE-ME.example", custom_domain = true }]
+
+# Request logs would contain room ids in URLs: keep Workers Logs off.
+[observability]
+enabled = false
+
+[vars]
+# Web app origin(s) allowed to open the relay from a browser, comma separated
+# (exact match, scheme included). The desktop app sends no Origin and is always allowed.
+ALLOWED_ORIGINS = "https://gleanash.pages.dev"
+# Limits (defaults in src/index.js if removed).
+MAX_PEERS = "16"
+MAX_MESSAGE_BYTES = "262144"
+# Soft per-room cap per UTC day, in memory (resets when the room goes idle).
+DAILY_BYTES = "8589934592"
+# Soft per-room cap on incoming messages per UTC day (same in-memory rules; pings
+# are not counted). 20 messages bill as one request, so 200000 is 10000 requests.
+# 8 GiB in 64 KiB chunks is 131072 data messages; the rest is headroom for
+# BATCH, credit and ack messages.
+DAILY_MESSAGES = "200000"
+# Sealed BLOB offset cap: a frame with offset + payload above this is not relayed.
+BLOB_CAP = "10485760"
+RATE_PER_SEC = "300"
+RATE_BURST = "600"
+STALE_MS = "60000"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# The free plan needs SQLite-backed Durable Object classes; nothing is ever written.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
