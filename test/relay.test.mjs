@@ -1,7 +1,15 @@
 // Relay behaviour against a local `wrangler dev` (workerd): health, routing,
 // presence, forwarding, limits, duplicate ids, origin check.
 //   node test/relay.test.mjs        (needs `npm install` first)
+// No check depends on how fast the machine is: a reply is waited for, and the exact rate limits are checked in this
+// process with a clock the test sets.
+import fs from "node:fs";
 import { startRelay } from "./dev.mjs";
+
+// The relays this test starts take BASE .. BASE+4 (and wrangler's inspector ports +1000 of those). `--port N` moves the
+// block (so two runs at once never meet); a bare run keeps 8811.
+const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
+const BASE = +arg("port", 8811);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
@@ -16,7 +24,7 @@ function client(base, rm, id, inst = "i1", headers) {
   c.open = new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   ws.onmessage = (e) => { if (typeof e.data === "string") c.texts.push(e.data === "pong" ? { t: "pong" } : JSON.parse(e.data)); else c.bins.push(new Uint8Array(e.data)); };
   ws.onclose = (e) => { c.closed = { code: e.code, reason: e.reason }; };
-  c.until = async (f, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = f(c); if (v) return v; await sleep(20); } return null; };
+  c.until = async (f, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = f(c); if (v) return v; await sleep(20); } return null; };
   c.text = (t) => c.until((x) => x.texts.find((m) => m.t === t));
   c.sendTo = (to, payload) => { const tb = new TextEncoder().encode(to); const f = new Uint8Array(1 + tb.length + payload.length); f[0] = tb.length; f.set(tb, 1); f.set(payload, 1 + tb.length); ws.send(f); };
   return c;
@@ -56,10 +64,46 @@ function wireFrame(from, payload) {
 
 const bytesEq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
+/** The Room class of src/index.js, loaded into this process with a stand-in for the runtime's base class. */
+async function loadRoom() {
+  const src = fs.readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
+  const code = src.replace(/^import .* from "cloudflare:workers";/m, "class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }");
+  return (await import("data:text/javascript," + encodeURIComponent(code))).Room;
+}
+
+/**
+ * One Room with two connections and a clock that moves only when told to: `send(n)` has f1 send n messages to f2 at
+ * one instant, `wait(ms)` advances the clock. A running relay cannot show the exact limits: its bucket refills while
+ * it works through a burst, so a slow machine lets a longer burst through.
+ */
+function rateBench(Room, env) {
+  const socket = (id) => ({
+    got: 0, texts: [], code: null,
+    deserializeAttachment: () => ({ id, inst: "i1" }),
+    send(m) { if (typeof m === "string") this.texts.push(JSON.parse(m)); else this.got++; },
+    close(code) { this.code = code; },
+  });
+  const f1 = socket("f1"), f2 = socket("f2");
+  const ctx = { setWebSocketAutoResponse() {}, getWebSockets: (id) => [f1, f2].filter((w) => !id || w.deserializeAttachment().id === id) };
+  globalThis.WebSocketRequestResponsePair ??= class {};
+  const room = new Room(ctx, env);
+  const frame = new Uint8Array([2, ...new TextEncoder().encode("f2"), 1]).buffer;
+  let now = Date.parse("2026-01-01T00:00:00Z");
+  return {
+    f1, f2,
+    wait(ms) { now += ms; },
+    send(n) {
+      const real = Date.now;
+      Date.now = () => now;
+      try { for (let i = 0; i < n; i++) room.webSocketMessage(f1, frame); } finally { Date.now = real; }
+    },
+  };
+}
+
 const relays = [];
 try {
   console.log("relay: defaults");
-  const r = await startRelay({ port: 8811, vars: { ALLOWED_ORIGINS: "https://app.example" } });
+  const r = await startRelay({ port: BASE, vars: { ALLOWED_ORIGINS: "https://app.example" } });
   relays.push(r);
   const h = await fetch(r.http + "/health");
   check(h.status === 200 && (await h.json()).ok === true, "GET /health");
@@ -136,7 +180,7 @@ try {
   relays.length = 0;
 
   console.log("relay: small limits");
-  const s = await startRelay({ port: 8812, vars: { RATE_PER_SEC: "20", RATE_BURST: "40", DAILY_BYTES: "300000" } });
+  const s = await startRelay({ port: BASE + 1, vars: { RATE_PER_SEC: "1", RATE_BURST: "40", DAILY_BYTES: "300000" } }); // 1/s: 100 messages are over the limit even if they take a minute
   relays.push(s);
   const rm3 = room();
   const x = client(s.ws, rm3, "x"), y = client(s.ws, rm3, "y");
@@ -150,7 +194,7 @@ try {
   y.ws.close();
 
   console.log("relay: daily message cap");
-  const d = await startRelay({ port: 8814, vars: { DAILY_MESSAGES: "50" } });
+  const d = await startRelay({ port: BASE + 3, vars: { DAILY_MESSAGES: "50" } });
   relays.push(d);
   const rm5 = room();
   const m1 = client(d.ws, rm5, "m1"), m2 = client(d.ws, rm5, "m2");
@@ -158,7 +202,7 @@ try {
   await Promise.all([m1.text("welcome"), m2.text("welcome")]);
   // Pings are answered by the runtime and are not counted.
   for (let i = 0; i < 120; i++) { m1.ws.send("ping"); if (i % 20 === 19) await sleep(30); }
-  await sleep(100);
+  await m1.until((x) => x.texts.filter((t) => t.t === "pong").length >= 120, 15000);
   check(m1.texts.filter((t) => t.t === "pong").length === 120 && !m1.closed, "120 pings are answered and not counted against the cap", m1.texts.length);
   for (let i = 0; i < 45; i++) { m1.sendTo("m2", new Uint8Array(10)); if (i % 15 === 14) await sleep(30); }
   check(!!(await m2.until((x) => x.bins.length === 45)) && !m1.closed, "45 messages under the cap of 50 are forwarded", m2.bins.length);
@@ -167,6 +211,7 @@ try {
   for (let i = 0; i < 6; i++) { m1.sendTo("m2", new Uint8Array(10)); await sleep(20); }
   check(!!(await m1.until((x) => x.texts.find((t) => t.t === "error" && t.why === "daily messages"))), "message over the cap: sender told daily messages");
   check((await m1.until((x) => x.closed))?.code === 4030, "message over the cap closes with 4030 (same as the byte cap)", m1.closed);
+  await m2.until((x) => x.bins.length >= 49); // m1's close can arrive before m2 has everything
   check(m2.bins.length === 49 || m2.bins.length === 50, "messages up to the cap were still delivered", m2.bins.length);
   m2.sendTo("m1", new Uint8Array(10)); // the whole room is over the cap, not just m1
   check((await m2.until((x) => x.closed))?.code === 4030, "another connection in the same room is closed 4030 too", m2.closed);
@@ -179,7 +224,7 @@ try {
   m4.ws.close();
 
   console.log("relay: default rate (300/s, burst 600)");
-  const dr = await startRelay({ port: 8815 });
+  const dr = await startRelay({ port: BASE + 4 });
   relays.push(dr);
   const rm6 = room();
   const f1 = client(dr.ws, rm6, "f1"), f2 = client(dr.ws, rm6, "f2");
@@ -187,13 +232,31 @@ try {
   await Promise.all([f1.text("welcome"), f2.text("welcome")]);
   for (let i = 0; i < 500; i++) f1.sendTo("f2", new Uint8Array(1000));
   check(!!(await f2.until((x) => x.bins.length === 500)) && !f1.closed, "a burst of 500 messages (under the burst of 600) is forwarded", f2.bins.length);
-  await sleep(1200); // the bucket refills
-  for (let i = 0; i < 1000; i++) f1.sendTo("f2", new Uint8Array(1000));
-  check((await f1.until((x) => x.closed))?.code === 4029, "a burst of 1000 messages is over the default rate and closes with 4029", f1.closed);
+  f1.ws.close();
   f2.ws.close();
 
+  console.log("relay: default rate, with a clock the test sets");
+  const Room = await loadRoom();
+  const toml = fs.readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  const deployed = Object.fromEntries([...toml.matchAll(/^(RATE_\w+)\s*=\s*"(\d+)"/gm)].map((m) => [m[1], m[2]]));
+  for (const [name, env] of [["the code's defaults", {}], ["wrangler.toml", deployed]]) {
+    const t = rateBench(Room, env);
+    t.send(600);
+    check(t.f2.got === 600 && t.f1.code === null, `${name}: a burst of 600 messages at one instant is forwarded`, [t.f2.got, t.f1.code]);
+    t.wait(1000);
+    t.send(300);
+    check(t.f2.got === 900 && t.f1.code === null, `${name}: one second later 300 more pass`, [t.f2.got, t.f1.code]);
+    t.send(1);
+    check(t.f2.got === 900 && t.f1.code === 4029 && t.f1.texts.some((m) => m.why === "rate"), `${name}: the next one closes the sender with 4029`, [t.f2.got, t.f1.code, t.f1.texts]);
+    const u = rateBench(Room, env);
+    u.send(1);
+    u.wait(60000);
+    u.send(1000);
+    check(u.f2.got === 601 && u.f1.code === 4029, `${name}: a long pause refills no more than the burst of 600`, [u.f2.got, u.f1.code]);
+  }
+
   console.log("relay: blob cap");
-  const g = await startRelay({ port: 8813, vars: { BLOB_CAP: "1000" } });
+  const g = await startRelay({ port: BASE + 2, vars: { BLOB_CAP: "1000" } });
   relays.push(g);
   const rm4 = room();
   const p = client(g.ws, rm4, "p"), q = client(g.ws, rm4, "q");

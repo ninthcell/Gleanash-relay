@@ -12,8 +12,7 @@ their frames** when no direct path exists. The frames are already encrypted and 
 the devices, so the relay forwards opaque bytes. It stores nothing, cannot read anything, and logs
 nothing (there is no `console` output in the code, and Workers Logs stay off).
 
-This repository is a published copy of the relay folder of the Gleanash source tree. It is
-self-contained: the Worker, its tests and its configuration. The apps are not part of it.
+This repository is self-contained: the Worker, its tests and its configuration. The Gleanash apps are not part of it.
 
 | path | |
 |---|---|
@@ -111,15 +110,6 @@ be SQLite-backed; `wrangler.toml` declares that; nothing is ever written).
   URLs. Do not run `wrangler tail` in normal operation for the same reason.
 - **Durable Objects**: the `Room` namespace appears after the first deploy; nothing to configure.
   Storage stays at 0 bytes.
-- **Security → WAF → Rate limiting rules** (recommended for a public launch; needs a custom domain,
-  not available on `workers.dev`; the free plan allows one rule): one rule on the WebSocket upgrade,
-  for example at most 60 requests per 10 s per IP to a path starting with `/v1/room/`, block for 10 s.
-  It limits connection attempts (pairing-code guessing, room-full abuse, one client opening many
-  rooms) before they reach the Worker. The limits inside the relay are per room and per connection;
-  only this rule is per IP.
-- **Plan**: for a public launch use **Workers Paid**. The free plan's 100,000 requests per day (an
-  incoming WebSocket message counts 1/20 of a request) runs out at roughly a thousand active users,
-  and when it does the relay stops for everyone that day.
 
 ### Limits (`[vars]` in `wrangler.toml`)
 
@@ -133,13 +123,7 @@ be SQLite-backed; `wrangler.toml` declares that; nothing is ever written).
 | `STALE_MS` | 60000 | a silent connection may be replaced by another instance of its id |
 | `BLOB_CAP` | 10485760 | per BLOB chunk, `offset + payload` bytes: an over-cap chunk is not forwarded and its sender is closed with `4031` |
 
-Why these values: 20 incoming messages bill as one request, so `DAILY_MESSAGES` bounds a room to
-10,000 billed requests a day. A normal room sees far fewer than 2,000 messages a day. 8 GiB tunnelled
-in 64 KiB chunks is 131,072 data messages, and 200,000 leaves room for batch, credit and ack messages
-on top, so a real transfer is not cut off before `DAILY_BYTES` is. `RATE_PER_SEC` 300: a 5 MB/s
-tunnel needs about 80 messages per second at 64 KiB per message. Both daily counters are soft: they
-live in memory and reset when a room hibernates (the relay never writes storage), so they limit abuse
-cost, they are not a hard guarantee. If you change a value, change this paragraph too.
+The two daily counters are soft: they live in memory and reset when a room hibernates (the relay never writes storage), so they limit abuse cost but are not a hard guarantee.
 
 Change them in `wrangler.toml` and run `npx wrangler deploy` again (or set them as variables in the
 dashboard).
@@ -148,9 +132,3 @@ dashboard).
 
 `npx wrangler deploy` again. Open WebSockets are cut when a new version deploys; clients reconnect
 with backoff and their sessions resume without data loss.
-
-## How this repository is made
-
-It is generated from the Gleanash source tree by a script that copies the relay folder, rewrites
-references to the rest of the source tree out of the comments, and pushes the result here. Please do
-not edit the files here by hand; they are overwritten on the next sync.
