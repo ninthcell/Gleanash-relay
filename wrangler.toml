@@ -1,12 +1,13 @@
 # Gleanash relay. Deploy: see README.md.
-# Fill in the two REPLACE-ME values below before `wrangler deploy`.
+# ALLOWED_ORIGINS and the custom domain below are the official deployment's.
 name = "relay"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 workers_dev = true
 
-# Optional custom domain (the zone must be on the same Cloudflare account):
-# routes = [{ pattern = "relay.REPLACE-ME.example", custom_domain = true }]
+# Custom domain (the zone must be on the same Cloudflare account). The desktop and web apps are built
+# with wss://gleanash-relay.ninthcellstudio.com; packaging\build-release.ps1 checks -Relay against this.
+routes = [{ pattern = "gleanash-relay.ninthcellstudio.com", custom_domain = true }]
 
 # Request logs would contain room ids in URLs: keep Workers Logs off.
 [observability]
