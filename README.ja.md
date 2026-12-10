@@ -99,3 +99,7 @@ Cloudflare アカウントが必要です。始めるだけなら無料プラン
 ## アップデート
 
 もう一度 `npx wrangler deploy` を実行します。新しいバージョンをデプロイすると開いている WebSocket は切断されますが、クライアントがバックオフ付きで再接続し、セッションはデータを失わずに再開します。
+
+## ライセンス
+
+Copyright 2026 Ninthcell Studio. Apache License 2.0 で提供しています。[LICENSE](LICENSE) をご覧ください。

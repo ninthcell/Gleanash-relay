@@ -1,6 +1,7 @@
 {
   "name": "gleanash-relay",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8790 --ip 127.0.0.1",

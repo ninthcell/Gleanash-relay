@@ -132,3 +132,7 @@ dashboard).
 
 `npx wrangler deploy` again. Open WebSockets are cut when a new version deploys; clients reconnect
 with backoff and their sessions resume without data loss.
+
+## License
+
+Copyright 2026 Ninthcell Studio. Licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE).

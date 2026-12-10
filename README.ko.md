@@ -99,3 +99,7 @@ Cloudflare 계정이 필요합니다. 시작할 때는 무료 요금제로 충�
 ## 업데이트
 
 `npx wrangler deploy`를 다시 실행합니다. 새 버전을 배포하면 열려 있던 WebSocket이 끊기지만, 클라이언트가 백오프로 다시 연결하고 세션은 데이터 손실 없이 이어집니다.
+
+## 라이선스
+
+Copyright 2026 Ninthcell Studio. Apache License 2.0으로 배포합니다. [LICENSE](LICENSE)를 보세요.

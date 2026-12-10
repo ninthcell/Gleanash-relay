@@ -99,3 +99,7 @@ npm test        # 在 127.0.0.1:8811、8812、8814 和 8815 启动 wrangler dev,
 ## 更新
 
 再次运行 `npx wrangler deploy`。部署新版本时已打开的 WebSocket 会被切断;客户端会带退避重连,会话恢复后不丢数据。
+
+## 许可证
+
+Copyright 2026 Ninthcell Studio。以 Apache License 2.0 发布,详见 [LICENSE](LICENSE)。
